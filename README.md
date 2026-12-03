@@ -1,0 +1,51 @@
+# macOS Antigravity CLI 代理
+
+一条命令为现有的 `agy` 和 OpenMausBot 的 Antigravity ACP 配置同一个代理。只需 macOS 自带的 Bash、`osascript` 和 `plutil`。
+
+## 让个人 Agent 安装
+
+把下面整段发给能在目标 Mac 上运行终端命令的 Agent。私有仓库需要该 Agent 具备读取权限。
+
+```text
+请在这台 Mac 上安装 Antigravity CLI 代理，让平时使用的 agy 和 OpenMausBot 的 Antigravity ACP 走同一个代理。
+
+1. 克隆 https://github.com/1754164240/antigravity-cli-proxy-macos 并读 README.md。使用当前已配置的 GitHub 凭据。
+2. 检查 PATH 里的 agy，以及 ~/.openmausbot/tools/antigravity-acp 下当前激活的 CLI。若只安装了 agy，执行单入口安装。
+3. 有 ~/Library/Application Support/antigravity-proxy/config.json 时沿用它。否则查看 scutil --proxy，并确认代理地址和端口可用，再用 README 的格式创建配置。如果找不到可用代理地址，请向我确认。代理账号和密码留在本机配置文件里。
+4. 已安装两个入口时，在仓库里运行 ./setup-macos-cli.sh install-all。只安装 agy 时运行 ./setup-macos-cli.sh install。OpenMausBot 如果正在运行，请在本轮工作结束后重启它，使新设置生效。
+5. 运行 agy --version 验证原命令。若安装了 OpenMausBot，从其 Antigravity 实例配置读取新的 CLI 路径，执行该路径加 --version 验证。告诉我配置了哪些入口，以及如何恢复。
+```
+
+## 手动安装
+
+准备 `~/Library/Application Support/antigravity-proxy/config.json`。将示例地址和端口替换为你的代理监听地址。支持 `socks5` 和 `http`，可选 `username` 和 `password`。端口为 `0` 表示直连。
+
+```json
+{
+  "proxy": {
+    "type": "socks5",
+    "host": "127.0.0.1",
+    "port": 7890
+  }
+}
+```
+
+两个入口都已安装时运行以下命令。
+
+```sh
+./setup-macos-cli.sh install-all
+```
+
+只配置 `agy` 时用 `./setup-macos-cli.sh install`。脚本默认从 PATH 查找 `agy`。可在子命令后依次传入 `agy` 路径和代理配置文件路径。
+
+安装后继续使用原来的 `agy` 或 `agy acp` 命令。脚本在入口旁的隐藏目录保留官方 `agy`。OpenMausBot 使用自定义 CLI 路径，新入口每次都读取它的 `active.json`，以便跟随当前激活的版本。
+
+代理通过 `HTTP_PROXY`、`HTTPS_PROXY` 等环境变量生效，覆盖读取这些变量的请求。`NO_PROXY` 中的地址直连。
+
+## 恢复
+
+```sh
+./setup-macos-cli.sh restore-all
+```
+
+只恢复 `agy` 时用 `./setup-macos-cli.sh restore`。如果官方更新覆盖了 `agy` 入口，可以再次运行安装命令。
