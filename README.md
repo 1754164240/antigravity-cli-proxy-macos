@@ -1,19 +1,19 @@
 # macOS Antigravity CLI 代理
 
-一条命令为现有的 `agy` 和 OpenMausBot 的 Antigravity ACP 配置同一个代理。只需 macOS 自带的 Bash、`osascript` 和 `plutil`。
+一条命令为 `agy`、OpenMausBot 和 T3 Code 的 Antigravity ACP 配置同一个代理。只需 macOS 自带的 Bash、`osascript` 和 `plutil`。
 
 ## 让个人 Agent 安装
 
 把下面整段发给能在目标 Mac 上运行终端命令的 Agent。私有仓库需要该 Agent 具备读取权限。
 
 ```text
-请在这台 Mac 上安装 Antigravity CLI 代理，让平时使用的 agy 和 OpenMausBot 的 Antigravity ACP 走同一个代理。
+请在这台 Mac 上安装 Antigravity CLI 代理，让 agy、OpenMausBot 和 T3 Code 的 Antigravity ACP 走同一个代理。
 
 1. 克隆 https://github.com/1754164240/antigravity-cli-proxy-macos 并读 README.md。使用当前已配置的 GitHub 凭据。
-2. 检查 PATH 里的 agy，以及 ~/.openmausbot/tools/antigravity-acp 下当前激活的 CLI。若只安装了 agy，执行单入口安装。
+2. 检查 PATH 里的 agy。OpenMausBot 如已安装，检查 ~/.openmausbot/tools/antigravity-acp 下激活的 CLI。T3 Code 如已安装，检查 ~/.t3/userdata/settings.json 里的默认 Antigravity 实例。
 3. 有 ~/Library/Application Support/antigravity-proxy/config.json 时沿用它。否则查看 scutil --proxy，并确认代理地址和端口可用，再用 README 的格式创建配置。如果找不到可用代理地址，请向我确认。代理账号和密码留在本机配置文件里。
-4. 已安装两个入口时，在仓库里运行 ./setup-macos-cli.sh install-all。只安装 agy 时运行 ./setup-macos-cli.sh install。OpenMausBot 如果正在运行，请在本轮工作结束后重启它，使新设置生效。
-5. 运行 agy --version 验证原命令。若安装了 OpenMausBot，从其 Antigravity 实例配置读取新的 CLI 路径，执行该路径加 --version 验证。告诉我配置了哪些入口，以及如何恢复。
+4. 在仓库里运行 ./setup-macos-cli.sh install-all，脚本会自动配置已就绪的入口。只想配置 agy 时运行 ./setup-macos-cli.sh install。OpenMausBot 或 T3 Code 正在运行时，请在本轮工作结束后重启相应应用，使新设置生效。
+5. 运行 agy --version 验证原命令。对已配置的 OpenMausBot 或 T3 Code，从其 Antigravity 实例配置读取新入口，执行该路径加 --version 验证。告诉我配置了哪些入口，以及如何恢复。
 ```
 
 ## 手动安装
@@ -30,7 +30,7 @@
 }
 ```
 
-两个入口都已安装时运行以下命令。
+同时配置 `agy` 和已就绪的应用时运行以下命令。
 
 ```sh
 ./setup-macos-cli.sh install-all
@@ -39,6 +39,8 @@
 只配置 `agy` 时用 `./setup-macos-cli.sh install`。脚本默认从 PATH 查找 `agy`。可在子命令后依次传入 `agy` 路径和代理配置文件路径。
 
 安装后继续使用原来的 `agy` 或 `agy acp` 命令。脚本在入口旁的隐藏目录保留官方 `agy`。OpenMausBot 使用自定义 CLI 路径，新入口每次都读取它的 `active.json`，以便跟随当前激活的版本。
+
+T3 Code 使用默认 Antigravity 实例的 `binaryPath`，优先执行 `~/.t3/tools/antigravity-acp` 下当前激活的 CLI。尚未安装该运行时时会使用本机的 `agy`。如果脚本未检测到 Antigravity 实例，先在 T3 Code 的提供商设置中添加 Antigravity，再运行安装命令。
 
 代理通过 `HTTP_PROXY`、`HTTPS_PROXY` 等环境变量生效，覆盖读取这些变量的请求。`NO_PROXY` 中的地址直连。
 

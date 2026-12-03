@@ -98,36 +98,53 @@ fi
 
 umask 077
 
-openmausbot_runtime() {
+is_proxy_entry() {
+    [[ -f "$1" ]] && LC_ALL=C /usr/bin/head -c 128 "$1" |
+        /usr/bin/grep -aFxq -- '# Antigravity Proxy 的 macOS CLI 入口'
+}
+
+managed_runtime() {
     local platform_dir="$1/darwin-$(/usr/bin/uname -m)"
+    local app="$2" fallback="$3"
     local release binary
+    if [[ ! -e "$platform_dir/active.json" && -n "$fallback" ]]; then
+        binary="$fallback"
+        if is_proxy_entry "$fallback"; then
+            binary="${fallback%/*}/.agy-antigravity-proxy/agy"
+        fi
+        [[ -f "$binary" && -x "$binary" ]] || fail "未找到 $app 可用的 agy：$binary"
+        printf '%s\n' "$binary"
+        return
+    fi
     release="$(/usr/bin/plutil -extract releaseId raw -expect string "$platform_dir/active.json")" ||
-        fail '无法读取 OpenMausBot 当前的 Antigravity 版本。'
-    [[ "$release" =~ ^[a-f0-9]{64}$ ]] || fail 'OpenMausBot 的 Antigravity 版本 ID 无效。'
+        fail "无法读取 $app 当前的 Antigravity 版本。"
+    [[ "$release" =~ ^[a-f0-9]{64}$ ]] || fail "$app 的 Antigravity 版本 ID 无效。"
     binary="$platform_dir/versions/$release/antigravity"
-    [[ -f "$binary" && -x "$binary" ]] || fail "未找到 OpenMausBot 的 Antigravity：$binary"
+    [[ -f "$binary" && -x "$binary" ]] || fail "未找到 $app 的 Antigravity：$binary"
     printf '%s\n' "$binary"
 }
 
-setup_openmausbot() (
-    local operation="$1" proxy_config="${2:-}"
-    local data_root="${ANTIGRAVITY_PROXY_OPENMAUSBOT_DIR:-$HOME/.openmausbot}"
+setup_managed_cli() (
+    local operation="$1" app="$2" data_root="$3" settings="$4" provider="$5" field="$6"
+    local proxy_config="${7:-}" fallback="${8:-}"
     local tools_dir="$data_root/tools/antigravity-acp"
-    local settings="$data_root/config.json" key="instances.antigravity.config.cli"
+    local config_key="$provider.config" key="$provider.config.$field"
     local state="$tools_dir/.antigravity-proxy"
     local entry="$state/antigravity" launcher="$state/antigravity-proxy"
     local previous="$state/previous-cli.plist" lock="$state/.lock"
-    local stage='' current prior
+    local stage='' current prior had_config=false
 
     if [[ "$operation" == restore && ! -f "$previous" ]]; then
-        printf '%s\n' '找不到已保存的 OpenMausBot 入口设置。'
+        return
+    fi
+    if [[ "$operation" == check && ! -f "$settings" ]]; then
         return
     fi
     [[ ! -L "$settings" ]] &&
-        /usr/bin/plutil -type instances.antigravity.config -expect dictionary "$settings" >/dev/null 2>&1 ||
-        fail "找不到 OpenMausBot 的 Antigravity 配置：$settings"
+        /usr/bin/plutil -type "$provider" -expect dictionary "$settings" >/dev/null 2>&1 ||
+        fail "找不到 $app 的 Antigravity 实例配置：$settings"
     if [[ "$operation" == check ]]; then
-        openmausbot_runtime "$tools_dir" >/dev/null
+        managed_runtime "$tools_dir" "$app" "$fallback" >/dev/null
         return
     fi
     [[ ! -L "$state" ]] || fail "安装目录不能是符号链接：$state"
@@ -140,6 +157,10 @@ setup_openmausbot() (
     cp -p -- "$settings" "$stage/baseline.json"
     cp -p -- "$stage/baseline.json" "$stage/settings.json"
     current=''
+    if /usr/bin/plutil -type "$config_key" "$stage/baseline.json" >/dev/null 2>&1; then
+        /usr/bin/plutil -type "$config_key" -expect dictionary "$stage/baseline.json" >/dev/null
+        had_config=true
+    fi
     if /usr/bin/plutil -type "$key" "$stage/baseline.json" >/dev/null 2>&1; then
         current="$(/usr/bin/plutil -extract "$key" raw -expect string "$stage/baseline.json")"
     fi
@@ -147,60 +168,97 @@ setup_openmausbot() (
     if [[ "$operation" == install ]]; then
         if [[ "$current" != "$entry" ]]; then
             /usr/bin/plutil -create xml1 "$stage/previous-cli.plist"
+            if [[ "$had_config" == false ]]; then
+                /usr/bin/plutil -insert createdConfig -bool YES "$stage/previous-cli.plist"
+            fi
             if /usr/bin/plutil -type "$key" "$stage/baseline.json" >/dev/null 2>&1; then
                 /usr/bin/plutil -insert cli -string "$current" "$stage/previous-cli.plist"
             fi
             mv -f -- "$stage/previous-cli.plist" "$previous"
         else
-            [[ -f "$previous" ]] || fail '找不到可恢复的 OpenMausBot 原入口设置。'
+            [[ -f "$previous" ]] || fail "找不到可恢复的 $app 原入口设置。"
         fi
         /usr/bin/install -m 755 "${BASH_SOURCE[0]}" "$stage/launcher"
         {
             printf '#!/bin/bash\nset -euo pipefail\n'
-            declare -f fail openmausbot_runtime
-            printf '\nbinary="$(openmausbot_runtime %q)"\n' "$tools_dir"
+            declare -f fail is_proxy_entry managed_runtime
+            printf '\nbinary="$(managed_runtime %q %q %q)"\n' "$tools_dir" "$app" "$fallback"
             printf 'exec %q --config %q --target "$binary" cli "$@"\n' "$launcher" "$proxy_config"
         } > "$stage/entry"
         chmod 755 "$stage/entry"
         mv -f -- "$stage/launcher" "$launcher"
         mv -f -- "$stage/entry" "$entry"
+        if [[ "$had_config" == false ]]; then
+            /usr/bin/plutil -insert "$config_key" -json '{}' "$stage/settings.json"
+        fi
         /usr/bin/plutil -replace "$key" -string "$entry" "$stage/settings.json"
     elif [[ "$current" == "$entry" ]]; then
         if prior="$(/usr/bin/plutil -extract cli raw -expect string "$previous" 2>/dev/null)"; then
             /usr/bin/plutil -replace "$key" -string "$prior" "$stage/settings.json"
         else
             /usr/bin/plutil -remove "$key" "$stage/settings.json"
+            if [[ "$(/usr/bin/plutil -extract createdConfig raw "$previous" 2>/dev/null || true)" == true &&
+                "$(/usr/bin/plutil -extract "$config_key" json -o - "$stage/settings.json")" == '{}' ]]; then
+                /usr/bin/plutil -remove "$config_key" "$stage/settings.json"
+            fi
         fi
     fi
 
     # 配置服务若已写入新内容，保留它的改动并允许用户重试。
-    cmp -s "$settings" "$stage/baseline.json" || fail 'OpenMausBot 配置刚被改动，请重试。'
+    cmp -s "$settings" "$stage/baseline.json" || fail "$app 配置刚被改动，请重试。"
     if ! cmp -s "$stage/settings.json" "$stage/baseline.json"; then
         chmod "$(/usr/bin/stat -f %Lp "$stage/baseline.json")" "$stage/settings.json"
         mv -f -- "$stage/settings.json" "$settings"
     fi
     if [[ "$operation" == restore ]]; then
         rm -f -- "$previous" "$entry" "$launcher"
-        printf '%s\n' '已恢复 OpenMausBot 入口设置。'
+        printf '已恢复 %s 入口设置。\n' "$app"
     else
-        printf '已为 OpenMausBot 设置代理入口：%s\n' "$entry"
+        printf '已为 %s 设置代理入口：%s\n' "$app" "$entry"
     fi
 )
+
+setup_openmausbot() {
+    local data_root="${ANTIGRAVITY_PROXY_OPENMAUSBOT_DIR:-$HOME/.openmausbot}"
+    local settings="$data_root/config.json"
+    if [[ "$1" != restore ]]; then
+        local manifest="$data_root/tools/antigravity-acp/darwin-$(/usr/bin/uname -m)/active.json"
+        if [[ ! -f "$manifest" ]] || ! /usr/bin/plutil -type instances.antigravity -expect dictionary "$settings" >/dev/null 2>&1; then
+            return
+        fi
+    fi
+    setup_managed_cli "$1" OpenMausBot "$data_root" "$settings" instances.antigravity cli "${2:-}"
+}
+
+setup_t3() {
+    local data_root="${ANTIGRAVITY_PROXY_T3_DIR:-$HOME/.t3}"
+    local settings="$data_root/userdata/settings.json"
+    if [[ "$1" != restore ]] && ! /usr/bin/plutil -type providerInstances.antigravity -expect dictionary "$settings" >/dev/null 2>&1; then
+        return
+    fi
+    setup_managed_cli "$1" 'T3 Code' "$data_root" "$settings" providerInstances.antigravity binaryPath "${2:-}" "${3:-}"
+}
 
 action="${1:-}"
 case "$action" in
     install-all)
         [[ $# -le 3 ]] || fail "用法：$0 install-all [agy 路径] [配置文件]"
+        target="${2:-$(type -P agy || true)}"
+        [[ -n "$target" ]] || fail '未找到 agy，请指定安装路径。'
+        target="$(cd -P -- "$(/usr/bin/dirname -- "$target")" && pwd)/${target##*/}"
         setup_openmausbot check
+        setup_t3 check "" "$target"
         config="${3:-$HOME/Library/Application Support/antigravity-proxy/config.json}"
         config="$(cd -P -- "$(/usr/bin/dirname -- "$config")" && pwd)/${config##*/}"
-        /bin/bash "${BASH_SOURCE[0]}" install "${2:-}" "$config"
+        /bin/bash "${BASH_SOURCE[0]}" install "$target" "$config"
         setup_openmausbot install "$config"
+        setup_t3 install "$config" "$target"
         exit
         ;;
     restore-all)
         [[ $# -le 2 ]] || fail "用法：$0 restore-all [agy 路径]"
         setup_openmausbot restore
+        setup_t3 restore
         exec /bin/bash "${BASH_SOURCE[0]}" restore "${2:-}"
         ;;
     install) [[ $# -le 3 ]] || fail "用法：$0 install [agy 路径] [配置文件]" ;;
@@ -222,16 +280,12 @@ launcher="$state/antigravity-proxy"
 marker='# Antigravity Proxy 的 macOS CLI 入口'
 config="${3:-$HOME/Library/Application Support/antigravity-proxy/config.json}"
 
-is_installed() {
-    [[ -f "$target" ]] && LC_ALL=C /usr/bin/head -c 128 "$target" | /usr/bin/grep -aFxq -- "$marker"
-}
-
 if [[ "$action" == install ]]; then
     [[ -x "$target" ]] || fail "未找到可执行的 agy：$target"
     config="$(cd -P -- "$(/usr/bin/dirname -- "$config")" && pwd)/${config##*/}"
     proxy_url "$config" >/dev/null
 elif [[ ! -e "$state" && ! -L "$state" ]]; then
-    [[ -x "$target" ]] && ! is_installed || fail '找不到可恢复的 agy 原程序。'
+    [[ -x "$target" ]] && ! is_proxy_entry "$target" || fail '找不到可恢复的 agy 原程序。'
     printf '当前已是原入口：%s\n' "$target"
     exit 0
 fi
@@ -254,7 +308,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 if [[ "$action" == restore ]]; then
-    if [[ -e "$target" ]] && ! is_installed; then
+    if [[ -e "$target" ]] && ! is_proxy_entry "$target"; then
         printf '当前路径已是独立的 agy：%s\n' "$target"
         exit 0
     fi
@@ -266,7 +320,7 @@ if [[ "$action" == restore ]]; then
 fi
 
 stage="$(mktemp -d "$state/.stage.XXXXXXXX")"
-if is_installed; then
+if is_proxy_entry "$target"; then
     [[ -f "$original" && -x "$original" && ! -L "$original" ]] || fail '找不到已备份的 agy 原程序。'
 else
     # 同一文件系统内保留原文件和签名，代理入口则通过重命名一次性就位。
